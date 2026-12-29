@@ -1,0 +1,76 @@
+# 中文配置说明：XcodeGen 工程声明文件，在 macOS/GitHub Actions 中执行 xcodegen generate 生成 CisCertApp.xcodeproj
+name: CisCertApp
+options:
+  bundleIdPrefix: com.cis
+  deploymentTarget:
+    iOS: "15.0"
+  createIntermediateGroups: true
+  defaultConfig: Release
+
+settings:
+  base:
+    PRODUCT_NAME: CisCertApp
+    PRODUCT_BUNDLE_IDENTIFIER: com.cis.certapp
+    SWIFT_VERSION: "5.9"
+    CLANG_C_LANGUAGE_STANDARD: c11
+    CLANG_CXX_LANGUAGE_STANDARD: c++17
+    SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge/CisIosBridge-Bridging-Header.h
+    ENABLE_BITCODE: NO
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+    TARGETED_DEVICE_FAMILY: "1"
+    GCC_PREPROCESSOR_DEFINITIONS:
+      - $(inherited)
+      - CIS_CLI_USE_HOST_HTTP=1
+      - 'CIS_CLI_BACKEND_NAME=\"tongsuo\"'
+    HEADER_SEARCH_PATHS:
+      - $(inherited)
+      - Sources/Bridge
+      - ..
+      - ../core
+    HEADER_SEARCH_PATHS[sdk=iphoneos*]:
+      - $(inherited)
+      - deps/tongsuo/device-arm64/include
+    HEADER_SEARCH_PATHS[sdk=iphonesimulator*]:
+      - $(inherited)
+      - deps/tongsuo/sim-arm64/include
+    LIBRARY_SEARCH_PATHS[sdk=iphoneos*]:
+      - $(inherited)
+      - deps/tongsuo/device-arm64/lib
+    LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]:
+      - $(inherited)
+      - deps/tongsuo/sim-arm64/lib
+    OTHER_LDFLAGS:
+      - $(inherited)
+      - -lcrypto
+      - -lc++
+
+targets:
+  CisCertApp:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: Sources/App
+      - path: Sources/Bridge
+      - path: Resources/ui
+        type: folder
+        buildPhase: resources
+      - path: ../core/cis_client_asn1_wapi.c
+      - path: ../core/p12_rc2_legacy.c
+      - path: ../cis_client_http.c
+      - path: ../cis_client_enroll.c
+      - path: ../cis_client_renewal.c
+      - path: ../cis_client_crypto_tongsuo.c
+    info:
+      path: Resources/Info.plist
+    settings:
+      base:
+        INFOPLIST_FILE: Resources/Info.plist
+    dependencies:
+      - sdk: AVFoundation.framework
+      - sdk: Security.framework
+      - sdk: WebKit.framework
+      - sdk: CryptoKit.framework
+      - sdk: UniformTypeIdentifiers.framework

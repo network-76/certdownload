@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none';" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>CIS 证书助手</title>
+  <link rel="stylesheet" href="app.css" />
+  <link rel="stylesheet" href="widgets.css" />
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <header class="app-topbar" id="appTopbar"></header>
+    <main class="app-body" id="appBody"></main>
+    <nav class="app-tabbar" id="appTabbar" aria-label="主导航"></nav>
+    <div class="modal-backdrop" id="modalBackdrop" hidden></div>
+    <div class="toast-host" id="toastHost" aria-live="polite"></div>
+  </div>
+  <script src="components.js"></script>
+  <script src="views_enroll.js"></script>
+  <script src="views_manage.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
+

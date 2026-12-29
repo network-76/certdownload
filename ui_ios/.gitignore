@@ -1,0 +1,7 @@
+*.xcodeproj
+*.xcworkspace
+build/
+DerivedData/
+Resources/ui/
+deps/tongsuo/
+.DS_Store

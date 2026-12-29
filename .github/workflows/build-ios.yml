@@ -1,0 +1,117 @@
+name: Build iOS (Tongsuo + Unsigned IPA + Simulator)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Cache Tongsuo iOS static libraries
+        id: cache-tongsuo
+        uses: actions/cache@v4
+        with:
+          path: ui_ios/deps/tongsuo
+          key: tongsuo-8.5.0-ios-v1-${{ hashFiles('ui_ios/scripts/build_tongsuo_ios.sh') }}
+
+      - name: Build Tongsuo 8.5.0 for iOS (device-arm64 & sim-arm64)
+        if: steps.cache-tongsuo.outputs.cache-hit != 'true'
+        run: |
+          chmod +x ui_ios/scripts/build_tongsuo_ios.sh
+          bash ui_ios/scripts/build_tongsuo_ios.sh all
+
+      - name: Upload Tongsuo iOS static libraries artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tongsuo-ios-libcrypto
+          path: ui_ios/deps/tongsuo
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Sync shared UI assets & generate Xcode project
+        run: |
+          chmod +x ui_ios/scripts/sync_ui.sh
+          bash ui_ios/scripts/sync_ui.sh
+          cd ui_ios
+          xcodegen generate
+          ls -la
+
+      - name: Build iOS Device (unsigned .app -> .ipa)
+        run: |
+          set -o pipefail
+          cd ui_ios
+          xcodebuild \
+            -project CisCertApp.xcodeproj \
+            -scheme CisCertApp \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/device \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ONLY_ACTIVE_ARCH=NO \
+            ARCHS="arm64" \
+            build | tail -n 120
+
+          mkdir -p build/ipa/Payload
+          cp -r build/device/Build/Products/Release-iphoneos/CisCertApp.app build/ipa/Payload/
+          cd build/ipa
+          zip -qry ../CisCertApp-unsigned.ipa Payload
+          ls -lh ../CisCertApp-unsigned.ipa
+
+      - name: Upload unsigned IPA artifact (for Sideloadly / AltStore)
+        uses: actions/upload-artifact@v4
+        with:
+          name: CisCertApp-unsigned-ipa
+          path: ui_ios/build/CisCertApp-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Build iOS Simulator (arm64)
+        run: |
+          set -o pipefail
+          cd ui_ios
+          xcodebuild \
+            -project CisCertApp.xcodeproj \
+            -scheme CisCertApp \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/sim \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            ARCHS="arm64" \
+            build | tail -n 120
+
+          cd build/sim/Build/Products/Debug-iphonesimulator
+          zip -qry ../../../../CisCertApp-simulator.app.zip CisCertApp.app
+          ls -lh ../../../../CisCertApp-simulator.app.zip
+
+      - name: Upload simulator app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CisCertApp-simulator-app
+          path: ui_ios/build/CisCertApp-simulator.app.zip
+          if-no-files-found: error
+          retention-days: 30

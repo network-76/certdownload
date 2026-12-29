@@ -1,0 +1,146 @@
+/*
+ * 中文样式说明：风格 1 专属微交互组件样式（拨动开关、数字微调框、机械滚轮计数器、堆叠抽拉卡片与步骤条）。
+ */
+
+/* 拨动开关（吸附回弹 + 图标灰彩渐变） */
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.switch-meta { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.switch-icon {
+  width: var(--sz-icon-box);
+  height: var(--sz-icon-box);
+  border-radius: var(--radius-inner);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: var(--app-bg);
+  color: #8A8378;
+  box-shadow: 3px 3px 7px #D4CEC3, -3px -3px 7px #FFFFFF;
+  filter: grayscale(1);
+  opacity: 0.72;
+  transition: filter 280ms ease, color 280ms ease, opacity 280ms ease, background-color 280ms ease;
+}
+.switch-icon.is-on { filter: grayscale(0); color: var(--accent); background: var(--accent-soft); opacity: 1; }
+.switch-icon.is-danger.is-on { color: var(--danger); background: var(--danger-soft); }
+
+.toggle-switch {
+  position: relative;
+  width: 48px;
+  height: 28px;
+  border-radius: 999px;
+  background: #E7E3DA;
+  box-shadow: inset 3px 3px 6px #CEC8BC, inset -2px -2px 5px #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  flex-shrink: 0;
+  transition: background-color 220ms ease, border-color 220ms ease;
+}
+.toggle-switch .toggle-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #F7F5F0;
+  box-shadow: 2px 2px 6px #C4BEB2, -1px -1px 4px #FFFFFF;
+  transition: transform 280ms cubic-bezier(0.34, 1.56, 0.64, 1), background-color 200ms ease;
+}
+.toggle-switch.is-on { background: #E4E8F2; border-color: var(--accent); }
+.toggle-switch.is-on .toggle-thumb { transform: translateX(20px); background: var(--accent); }
+.toggle-switch.is-disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* 紧凑上下微调数字输入框 */
+.num-stepper {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  border-radius: var(--radius-inner);
+  border: var(--input-border);
+  background: var(--input-bg);
+  box-shadow: var(--input-shadow);
+  overflow: hidden;
+}
+.num-stepper:focus-within { border-color: var(--accent); }
+.num-stepper-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  background: transparent;
+  padding: 0 8px 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  outline: none;
+  -moz-appearance: textfield;
+}
+.num-stepper-input:focus,
+.num-stepper-input:focus-visible { outline: none; box-shadow: none; }
+.num-stepper-input::-webkit-inner-spin-button,
+.num-stepper-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.num-stepper-unit { font-size: 12px; color: var(--text-muted); padding-right: 10px; flex-shrink: 0; }
+.num-stepper-arrows { display: flex; flex-direction: column; width: 32px; height: 100%; border-left: 1px solid var(--divider); flex-shrink: 0; }
+.num-arrow { flex: 1 1 50%; display: flex; align-items: center; justify-content: center; font-size: 9px; color: var(--text-secondary); }
+.num-arrow:first-child { border-bottom: 1px solid var(--divider); }
+.num-arrow:hover { background: var(--accent-soft); color: var(--accent); }
+.num-arrow:active { background: var(--accent); color: #FFFFFF; }
+
+/* 机械滚轮数字计数器（整像素高度防亚像素错位） */
+.odo-wrap { --odo-h: 18px; display: inline-flex; align-items: baseline; gap: 1px; font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace; font-weight: 700; font-size: 16px; line-height: var(--odo-h); }
+.metric-val .odo-wrap { --odo-h: 28px; font-size: 24px; }
+.odo-digit { display: inline-block; height: var(--odo-h); line-height: var(--odo-h); overflow: hidden; vertical-align: bottom; }
+.odo-strip { display: flex; flex-direction: column; transition: transform 460ms cubic-bezier(0.22, 1.28, 0.36, 1); will-change: transform; }
+.odo-strip span { display: flex; align-items: center; justify-content: center; flex: 0 0 var(--odo-h); height: var(--odo-h); line-height: var(--odo-h); }
+.odo-unit { font-size: 12px; font-weight: 500; color: var(--text-muted); margin-left: 3px; line-height: 1; }
+
+/* 堆叠抽拉卡片（统一高度 + 底边基准缩放，保证每层露边厚度一致） */
+.cert-stack-wrap { position: relative; padding-top: 2px; }
+.stack-hint { font-size: 11px; color: var(--text-muted); text-align: center; margin-bottom: 10px; }
+.cert-stack { position: relative; height: 238px; user-select: none; touch-action: none; }
+.stack-card {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 204px;
+  justify-content: space-between;
+  overflow: hidden;
+  transform-origin: center bottom;
+  cursor: grab;
+  transition: transform 320ms cubic-bezier(0.34, 1.4, 0.64, 1), opacity 240ms ease;
+  will-change: transform;
+}
+.stack-card.is-dragging { transition: none; cursor: grabbing; }
+.stack-card[data-depth="0"] { z-index: 3; transform: translateY(0) scale(1); }
+.stack-card[data-depth="1"] { z-index: 2; transform: translateY(14px) scale(0.945); opacity: 0.92; pointer-events: none; border-color: var(--divider-strong); }
+.stack-card[data-depth="2"] { z-index: 1; transform: translateY(28px) scale(0.89); opacity: 0.78; pointer-events: none; border-color: var(--divider-strong); }
+.drag-handle { width: 36px; height: 4px; border-radius: 99px; background: var(--divider-strong); margin: -4px auto 0; flex-shrink: 0; }
+.cert-card-meta { min-width: 0; flex: 1 1 auto; }
+.cert-card-meta .field-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.stack-pager { display: flex; align-items: center; justify-content: space-between; padding: 8px 2px 0; }
+.pager-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 40px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--app-bg);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 3px 3px 7px #D4CEC3, -3px -3px 7px #FFFFFF;
+}
+.pager-btn:active { box-shadow: inset 2px 2px 5px #CEC8BC, inset -2px -2px 5px #FFFFFF; }
+
+/* 列表卡片与更新步骤条 */
+.cert-list { display: flex; flex-direction: column; gap: var(--gap-section); }
+.cert-item-card { cursor: pointer; }
+.step-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.step-node { padding: 6px 8px; border-radius: var(--radius-inner); background: var(--neutral-soft); color: var(--text-muted); font-size: 11px; font-weight: 600; text-align: center; }
+.step-node.is-done { background: var(--ok-soft); color: var(--ok); }
+.step-node.is-active { background: var(--accent-soft); color: var(--accent); }
+
