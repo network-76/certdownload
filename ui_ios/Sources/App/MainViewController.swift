@@ -69,9 +69,15 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
     private var pendingDirCallback: ((Bool, URL?, String, String) -> Void)?
     private var pickingDirectory = false
 
+    private let appBgColor = UIColor(red: 239.0 / 255.0, green: 236.0 / 255.0, blue: 230.0 / 255.0, alpha: 1.0)
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        return .darkContent
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .systemBackground
+        view.backgroundColor = appBgColor
 
         settingsStore = AppSettingsStore()
         httpManager = HttpClientManager()
@@ -108,11 +114,15 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
         webView = WKWebView(frame: .zero, configuration: cfg)
         webView.navigationDelegate = self
         webView.translatesAutoresizingMaskIntoConstraints = false
-        webView.scrollView.contentInsetAdjustmentBehavior = .automatic
+        webView.isOpaque = false
+        webView.backgroundColor = appBgColor
+        webView.scrollView.backgroundColor = appBgColor
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.bounces = false
         view.addSubview(webView)
 
         NSLayoutConstraint.activate([
-            webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            webView.topAnchor.constraint(equalTo: view.topAnchor),
             webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
@@ -252,3 +262,4 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
         }
     }
 }
+

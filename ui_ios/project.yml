@@ -54,6 +54,8 @@ targets:
     sources:
       - path: Sources/App
       - path: Sources/Bridge
+      - path: Resources/LaunchScreen.storyboard
+        buildPhase: resources
       - path: Resources/ui
         type: folder
         buildPhase: resources
