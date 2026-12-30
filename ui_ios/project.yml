@@ -20,6 +20,7 @@ settings:
     CODE_SIGNING_REQUIRED: NO
     CODE_SIGN_IDENTITY: ""
     TARGETED_DEVICE_FAMILY: "1"
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
     GCC_PREPROCESSOR_DEFINITIONS:
       - $(inherited)
       - CIS_CLI_USE_HOST_HTTP=1
@@ -54,6 +55,8 @@ targets:
     sources:
       - path: Sources/App
       - path: Sources/Bridge
+      - path: Resources/Assets.xcassets
+        buildPhase: resources
       - path: Resources/LaunchScreen.storyboard
         buildPhase: resources
       - path: Resources/ui
@@ -67,6 +70,24 @@ targets:
       - path: ../cis_client_crypto_tongsuo.c
     info:
       path: Resources/Info.plist
+      properties:
+        CFBundleDisplayName: "CIS 证书助手"
+        CFBundleDevelopmentRegion: zh_CN
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        LSRequiresIPhoneOS: true
+        UILaunchStoryboardName: LaunchScreen
+        UIUserInterfaceStyle: Light
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        NSCameraUsageDescription: "用于离线扫描 PC 门户生成的证书申请二维码或临时凭证二维码"
+        NSLocalNetworkUsageDescription: "用于连接局域网内的 CIS 证书签发服务端完成申领与下载"
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UIRequiredDeviceCapabilities:
+          - arm64
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
     settings:
       base:
         INFOPLIST_FILE: Resources/Info.plist
