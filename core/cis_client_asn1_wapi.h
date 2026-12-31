@@ -59,6 +59,9 @@ int cis_cli_header_has_crlf(const char *s);
 /* 安全零填充覆写并删除本地敏感文件。 */
 void cis_cli_secure_wipe_file(const char *path);
 
+/* 跨平台递归创建目录（Windows 下按 UTF-8 转宽字符），成功返回 0，失败返回 -1。 */
+int cis_cli_ensure_dir_recursive(const char *path);
+
 #ifdef __cplusplus
 }
 #endif

@@ -78,13 +78,15 @@ final class NativeCisClient {
         baseUrl: String, allowHost: String, insecure: Bool, token: String,
         templateCode: String, protocolRole: String, certType: String,
         deviceUuid: String, networkCode: String, validityDays: Int,
-        idempotencyKey: String, isWapi1: Bool, outDir: String
+        idempotencyKey: String, isWapi1: Bool, outDir: String,
+        clientDeviceId: String = "", clientDeviceName: String = "", clientPlatform: String = "IOS"
     ) -> [String: Any] {
         return withHttpBinding {
             cis_ios_enroll(
                 baseUrl, allowHost, insecure ? 1 : 0, token,
                 templateCode, protocolRole, certType, deviceUuid, networkCode,
-                Int32(validityDays), idempotencyKey, isWapi1 ? 1 : 0, outDir
+                Int32(validityDays), idempotencyKey, isWapi1 ? 1 : 0, outDir,
+                clientDeviceId, clientDeviceName, clientPlatform
             )
         }
     }
@@ -170,12 +172,14 @@ final class NativeCisClient {
 
     func renewCertificate(
         baseUrl: String, allowHost: String, insecure: Bool, token: String,
-        certificateId: String, oldKeyPath: String, outDir: String, wipeOldSignKey: Bool
+        certificateId: String, oldKeyPath: String, outDir: String, wipeOldSignKey: Bool,
+        clientDeviceId: String = "", clientDeviceName: String = "", clientPlatform: String = "IOS"
     ) -> [String: Any] {
         return withHttpBinding {
             cis_ios_renew_certificate(
                 baseUrl, allowHost, insecure ? 1 : 0, token,
-                certificateId, oldKeyPath, outDir, wipeOldSignKey ? 1 : 0
+                certificateId, oldKeyPath, outDir, wipeOldSignKey ? 1 : 0,
+                clientDeviceId, clientDeviceName, clientPlatform
             )
         }
     }
@@ -207,3 +211,4 @@ final class NativeCisClient {
         return obj
     }
 }
+

@@ -208,7 +208,7 @@ final class MainViewController: UIViewController, WKScriptMessageHandler, WKNavi
             let items = (try? fm.contentsOfDirectory(atPath: dirPath))?.sorted() ?? []
             let msg = items.isEmpty
                 ? "目录为空：\n\(dirPath)"
-                : "可在「文件 → 我的 iPhone → CIS 证书助手」查看。\n共 \(items.count) 项：\n" + items.prefix(12).joined(separator: "\n")
+                : "可在「文件 → 我的 iPhone → 证书助手」查看。\n共 \(items.count) 项：\n" + items.prefix(12).joined(separator: "\n")
             let alert = UIAlertController(title: "本地证书目录", message: msg, preferredStyle: .alert)
             if !items.isEmpty {
                 alert.addAction(UIAlertAction(title: "分享导出目录", style: .default) { _ in

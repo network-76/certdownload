@@ -133,7 +133,8 @@ char *cis_ios_enroll(
     const char *base_url, const char *allow_host, int insecure, const char *token,
     const char *template_code, const char *protocol_role, const char *cert_type,
     const char *device_uuid, const char *network_code, int validity_days,
-    const char *idempotency_key, int is_wapi1, const char *out_dir) {
+    const char *idempotency_key, int is_wapi1, const char *out_dir,
+    const char *client_device_id, const char *client_device_name, const char *client_platform) {
     CfgGuard g(base_url, allow_host, insecure, token);
     std::string tpl = safe_str(template_code);
     std::string role = safe_str(protocol_role);
@@ -142,6 +143,9 @@ char *cis_ios_enroll(
     std::string net = safe_str(network_code);
     std::string idem = safe_str(idempotency_key);
     std::string dir = safe_str(out_dir);
+    std::string cli_id = safe_str(client_device_id);
+    std::string cli_name = safe_str(client_device_name);
+    std::string cli_plat = safe_str(client_platform);
 
     cis_cli_enroll_req_t req = {};
     req.template_code = tpl.c_str();
@@ -153,6 +157,9 @@ char *cis_ios_enroll(
     req.idempotency_key = idem.c_str();
     req.suite = is_wapi1 ? CIS_CLI_SUITE_WAPI192 : CIS_CLI_SUITE_SM2;
     req.out_dir = dir.c_str();
+    req.client_device_id = cli_id.empty() ? nullptr : cli_id.c_str();
+    req.client_device_name = cli_name.empty() ? nullptr : cli_name.c_str();
+    req.client_platform = cli_plat.empty() ? "IOS" : cli_plat.c_str();
 
     cis_cli_enroll_res_t res = {};
     cis_cli_err_t rc = cis_cli_enroll(&g.cfg, &req, &res);
@@ -310,17 +317,24 @@ char *cis_ios_redeem_voucher(
 char *cis_ios_renew_certificate(
     const char *base_url, const char *allow_host, int insecure, const char *token,
     const char *certificate_id, const char *old_key_path, const char *out_dir,
-    int wipe_old_sign_key) {
+    int wipe_old_sign_key, const char *client_device_id,
+    const char *client_device_name, const char *client_platform) {
     CfgGuard g(base_url, allow_host, insecure, token);
     std::string cert_id = safe_str(certificate_id);
     std::string old_key = safe_str(old_key_path);
     std::string dir = safe_str(out_dir);
+    std::string cli_id = safe_str(client_device_id);
+    std::string cli_name = safe_str(client_device_name);
+    std::string cli_plat = safe_str(client_platform);
 
     cis_cli_renew_req_t req = {};
     req.certificate_id = cert_id.c_str();
     req.old_key_path = old_key.c_str();
     req.out_dir = dir.c_str();
     req.wipe_old_sign_key = wipe_old_sign_key ? 1 : 0;
+    req.client_device_id = cli_id.empty() ? nullptr : cli_id.c_str();
+    req.client_device_name = cli_name.empty() ? nullptr : cli_name.c_str();
+    req.client_platform = cli_plat.empty() ? "IOS" : cli_plat.c_str();
 
     cis_cli_renew_res_t res = {};
     cis_cli_err_t rc = cis_cli_renew_certificate(&g.cfg, &req, &res);
@@ -355,3 +369,4 @@ char *cis_ios_export_p12(
 }
 
 } // extern "C"
+

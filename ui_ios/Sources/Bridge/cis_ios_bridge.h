@@ -43,7 +43,10 @@ char *cis_ios_enroll(
     int validity_days,
     const char *idempotency_key,
     int is_wapi1,
-    const char *out_dir);
+    const char *out_dir,
+    const char *client_device_id,
+    const char *client_device_name,
+    const char *client_platform);
 
 char *cis_ios_download_bundle(
     const char *base_url,
@@ -123,7 +126,10 @@ char *cis_ios_renew_certificate(
     const char *certificate_id,
     const char *old_key_path,
     const char *out_dir,
-    int wipe_old_sign_key);
+    int wipe_old_sign_key,
+    const char *client_device_id,
+    const char *client_device_name,
+    const char *client_platform);
 
 char *cis_ios_export_p12(
     const char *profile,
@@ -140,3 +146,4 @@ char *cis_ios_export_p12(
 #endif
 
 #endif /* CIS_IOS_BRIDGE_H */
+

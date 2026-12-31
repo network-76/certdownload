@@ -11,13 +11,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef _WIN32
-#include <direct.h>
-#define cis_cli_mkdir(d) _mkdir(d)
-#else
-#include <sys/stat.h>
-#define cis_cli_mkdir(d) mkdir((d), 0700)
-#endif
 
 /* 由服务端下发的 algorithm_suite 字符串解析客户端密码套件枚举。 */
 static cis_cli_suite_t parse_suite(const char *alg_suite)
@@ -35,6 +28,53 @@ static int join_p(char *out, size_t cap, const char *dir, const char *name)
     while (dlen > 0U && dir[dlen - 1U] == '/') --dlen;
     n = snprintf(out, cap, "%.*s/%s", (int)dlen, dir, name);
     return n > 0 && (size_t)n < cap;
+}
+
+/* 将字符串简单转义后写入 JSON 字符串（防引号破坏与控制字符注入）。 */
+static void rn_json_esc(char *dst, size_t cap, const char *src)
+{
+    size_t u = 0U;
+    if (cap == 0U) return;
+    dst[0] = '\0';
+    if (src == NULL) return;
+    for (; *src != '\0' && u + 3U < cap; ++src) {
+        if (*src == '"' || *src == '\\') { dst[u++] = '\\'; dst[u++] = *src; }
+        else if ((unsigned char)*src >= 0x20U) { dst[u++] = *src; }
+    }
+    dst[u] = '\0';
+}
+
+/* 拼接换证 Challenge JSON 请求体，仅当终端来源字段非空时追加。 */
+static void rn_build_challenge_json(
+    char *body, size_t cap, const cis_cli_renew_req_t *req)
+{
+    size_t pos = 0U;
+    int n = snprintf(body, cap, "{\"certificate_id\":\"%s\"", req->certificate_id);
+    char esc[280], seg[340];
+    if (n <= 0 || (size_t)n >= cap) return;
+    pos = (size_t)n;
+    if (req->client_device_id != NULL && req->client_device_id[0] != '\0') {
+        rn_json_esc(esc, sizeof(esc), req->client_device_id);
+        n = snprintf(seg, sizeof(seg), ",\"client_device_id\":\"%s\"", esc);
+        if (n > 0 && (size_t)n < sizeof(seg) && pos + (size_t)n + 2U < cap) {
+            memcpy(body + pos, seg, (size_t)n); pos += (size_t)n;
+        }
+    }
+    if (req->client_device_name != NULL && req->client_device_name[0] != '\0') {
+        rn_json_esc(esc, sizeof(esc), req->client_device_name);
+        n = snprintf(seg, sizeof(seg), ",\"client_device_name\":\"%s\"", esc);
+        if (n > 0 && (size_t)n < sizeof(seg) && pos + (size_t)n + 2U < cap) {
+            memcpy(body + pos, seg, (size_t)n); pos += (size_t)n;
+        }
+    }
+    if (req->client_platform != NULL && req->client_platform[0] != '\0') {
+        rn_json_esc(esc, sizeof(esc), req->client_platform);
+        n = snprintf(seg, sizeof(seg), ",\"client_platform\":\"%s\"", esc);
+        if (n > 0 && (size_t)n < sizeof(seg) && pos + (size_t)n + 2U < cap) {
+            memcpy(body + pos, seg, (size_t)n); pos += (size_t)n;
+        }
+    }
+    if (pos + 2U <= cap) { body[pos++] = '}'; body[pos] = '\0'; }
 }
 
 /* 执行完整 Challenge -> Submit -> Ack 三步换证/续期协议。 */
@@ -62,7 +102,10 @@ cis_cli_err_t cis_cli_renew_certificate(
     }
     memset(out, 0, sizeof(*out));
     memset(new_priv, 0, sizeof(new_priv));
-    (void)cis_cli_mkdir(req->out_dir);
+    if (cis_cli_ensure_dir_recursive(req->out_dir) != 0) {
+        (void)snprintf(cfg->last_error, sizeof(cfg->last_error), "创建换证工作目录失败");
+        return CIS_CLI_ERR_IO;
+    }
 
     rc = cis_cli_read_file(req->old_key_path, old_priv, sizeof(old_priv), &old_priv_len);
     if (rc != CIS_CLI_OK || old_priv_len == 0U) {
@@ -73,7 +116,7 @@ cis_cli_err_t cis_cli_renew_certificate(
     /* 步骤 1：向服务端申请换证 Challenge（由服务端策略决定 REKEY 或 RENEW） */
     body = (char *)malloc(16384U);
     if (body == NULL) { cis_cli_memzero(old_priv, sizeof(old_priv)); return CIS_CLI_ERR_IO; }
-    (void)snprintf(body, 16384U, "{\"certificate_id\":\"%s\"}", req->certificate_id);
+    rn_build_challenge_json(body, 16384U, req);
     rc = cis_cli_http_request(cfg, "POST", "/api/v1/auto-enroll/renewal/challenge",
                               NULL, body, &resp, NULL);
     if (rc != CIS_CLI_OK) goto cleanup;

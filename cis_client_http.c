@@ -15,6 +15,7 @@
 #define strncasecmp _strnicmp
 #define strcasecmp _stricmp
 #else
+#include <errno.h>
 #include <fcntl.h>
 #include <strings.h>
 #include <sys/stat.h>
@@ -485,6 +486,96 @@ static int build_current_user_only_sd(PSECURITY_DESCRIPTOR *out_sd)
 }
 #endif
 
+#ifdef _WIN32
+/* Windows 下将 UTF-8 路径转为宽字符并用 _wfopen 打开文件，避免中文路径失败。 */
+static FILE *fopen_utf8_win(const char *path, const wchar_t *mode)
+{
+    int wn = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
+    wchar_t *wpath;
+    FILE *fp;
+    if (wn <= 0) return NULL;
+    wpath = (wchar_t *)malloc((size_t)wn * sizeof(wchar_t));
+    if (wpath == NULL) return NULL;
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, wn) <= 0) {
+        free(wpath);
+        return NULL;
+    }
+    fp = _wfopen(wpath, mode);
+    free(wpath);
+    return fp;
+}
+#endif
+
+/* 跨平台递归创建目录（Windows 支持 UTF-8 中文路径及多级目录），成功返回 0，失败返回 -1。 */
+int cis_cli_ensure_dir_recursive(const char *path)
+{
+    if (path == NULL || path[0] == '\0') return -1;
+#ifdef _WIN32
+    int wn = MultiByteToWideChar(CP_UTF8, 0, path, -1, NULL, 0);
+    wchar_t *wpath;
+    size_t i = 0U, len;
+    DWORD attr;
+    if (wn <= 0) return -1;
+    wpath = (wchar_t *)malloc((size_t)wn * sizeof(wchar_t));
+    if (wpath == NULL) return -1;
+    if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wpath, wn) <= 0) {
+        free(wpath);
+        return -1;
+    }
+    len = wcslen(wpath);
+    while (len > 0U && (wpath[len - 1U] == L'\\' || wpath[len - 1U] == L'/')) {
+        if (len == 3U && wpath[1] == L':') break;
+        wpath[--len] = L'\0';
+    }
+    if (len >= 2U && wpath[1] == L':') i = 2U;
+    else if (len >= 2U && (wpath[0] == L'\\' || wpath[0] == L'/') &&
+             (wpath[1] == L'\\' || wpath[1] == L'/')) {
+        /* 跳过 UNC 路径前缀 \\server\share */
+        int slashes = 0;
+        for (i = 2U; i < len && slashes < 2; ++i) {
+            if (wpath[i] == L'\\' || wpath[i] == L'/') ++slashes;
+        }
+    }
+    for (; i < len; ++i) {
+        if ((wpath[i] == L'\\' || wpath[i] == L'/') && i > 0U) {
+            wchar_t saved = wpath[i];
+            wpath[i] = L'\0';
+            if (wcslen(wpath) > 0U && !(wcslen(wpath) == 2U && wpath[1] == L':')) {
+                if (!CreateDirectoryW(wpath, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) {
+                    free(wpath);
+                    return -1;
+                }
+            }
+            wpath[i] = saved;
+        }
+    }
+    if (!CreateDirectoryW(wpath, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) {
+        free(wpath);
+        return -1;
+    }
+    attr = GetFileAttributesW(wpath);
+    free(wpath);
+    return (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0) ? 0 : -1;
+#else
+    char buf[1024];
+    size_t len, i;
+    struct stat st;
+    int n = snprintf(buf, sizeof(buf), "%s", path);
+    if (n <= 0 || (size_t)n >= sizeof(buf)) return -1;
+    len = (size_t)n;
+    while (len > 1U && buf[len - 1U] == '/') buf[--len] = '\0';
+    for (i = 1U; i < len; ++i) {
+        if (buf[i] == '/') {
+            buf[i] = '\0';
+            if (mkdir(buf, 0700) != 0 && errno != EEXIST) return -1;
+            buf[i] = '/';
+        }
+    }
+    if (mkdir(buf, 0700) != 0 && errno != EEXIST) return -1;
+    return (stat(buf, &st) == 0 && S_ISDIR(st.st_mode)) ? 0 : -1;
+#endif
+}
+
 /* 安全写入二进制文件（POSIX 使用 O_NOFOLLOW + 0600 原子创建；Windows 写入仅当前用户 SID 的 NTFS ACL）。 */
 cis_cli_err_t cis_cli_write_file(const char *path, const uint8_t *data, size_t len, int secret)
 {
@@ -529,7 +620,7 @@ cis_cli_err_t cis_cli_write_file(const char *path, const uint8_t *data, size_t l
         return CIS_CLI_OK;
     }
     {
-        FILE *fp = fopen(path, "wb");
+        FILE *fp = fopen_utf8_win(path, L"wb");
         if (fp == NULL) return CIS_CLI_ERR_IO;
         if (len > 0U && fwrite(data, 1U, len, fp) != len) { (void)fclose(fp); return CIS_CLI_ERR_IO; }
         return fclose(fp) == 0 ? CIS_CLI_OK : CIS_CLI_ERR_IO;
@@ -563,7 +654,11 @@ cis_cli_err_t cis_cli_read_file(const char *path, uint8_t *out, size_t cap, size
     size_t n;
     if (out_len != NULL) *out_len = 0U;
     if (path == NULL || out == NULL || cap == 0U || out_len == NULL) return CIS_CLI_ERR_ARG;
+#ifdef _WIN32
+    fp = fopen_utf8_win(path, L"rb");
+#else
     fp = fopen(path, "rb");
+#endif
     if (fp == NULL) return CIS_CLI_ERR_IO;
     n = fread(out, 1U, cap, fp);
     if (ferror(fp)) { (void)fclose(fp); return CIS_CLI_ERR_IO; }

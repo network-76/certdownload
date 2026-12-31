@@ -6,15 +6,17 @@ final class CertExportActions {
     private let settingsStore: AppSettingsStore
     private let nativeClient: NativeCisClient
     private let exportHelper: CertExportHelper
+    private let keyVaultStore: KeyVaultStore?
 
     private static let uuidRegex = try! NSRegularExpression(
         pattern: "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     )
 
-    init(settingsStore: AppSettingsStore, nativeClient: NativeCisClient, exportHelper: CertExportHelper) {
+    init(settingsStore: AppSettingsStore, nativeClient: NativeCisClient, exportHelper: CertExportHelper, keyVaultStore: KeyVaultStore? = nil) {
         self.settingsStore = settingsStore
         self.nativeClient = nativeClient
         self.exportHelper = exportHelper
+        self.keyVaultStore = keyVaultStore
     }
 
     static func isValidArchiveId(_ idKey: String) -> Bool {
@@ -92,7 +94,8 @@ final class CertExportActions {
         settings s: AppSettings,
         allowHost: String,
         bearerToken: String,
-        authorizedExportDir: URL?
+        authorizedExportDir: URL?,
+        accountLogin: String = ""
     ) -> (Bool, [String: Any], String) {
         let appId = (req["application_id"] as? String) ?? ""
         let certId = (req["certificate_id"] as? String) ?? ""
@@ -106,8 +109,11 @@ final class CertExportActions {
         if appId.isEmpty { return (false, [:], "缺少申请编号 application_id") }
         if pass.isEmpty { return (false, [:], "请输入 P12 打包口令") }
 
-        let manualKey = (req["key_path"] as? String) ?? ""
-        let keyPath = resolveArchivedKey(outDir: s.outDir, appId: appId, certId: certId, manualPath: manualKey)
+        let manualKey = ((req["key_path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let srvAuth = KeyVaultStore.serverAuthority(s.serverUrl)
+        let keyPath = !manualKey.isEmpty ? manualKey
+            : (keyVaultStore?.resolveKey(serverAuth: srvAuth, accountLogin: accountLogin, applicationId: appId, certificateId: certId, pubkeyFp: "")?.0
+                ?? resolveArchivedKey(outDir: s.outDir, appId: appId, certId: certId, manualPath: ""))
         if keyPath.isEmpty {
             return (false, [:], "未找到该证书对应的本机私钥（可能未归档或在其他设备签发），请重新申领或手动选择私钥文件")
         }
@@ -176,7 +182,8 @@ final class CertExportActions {
         settings s: AppSettings,
         allowHost: String,
         bearerToken: String,
-        authorizedExportDir: URL?
+        authorizedExportDir: URL?,
+        accountLogin: String = ""
     ) -> (Bool, [String: Any], String) {
         let appId = (req["application_id"] as? String) ?? ""
         let certId = (req["certificate_id"] as? String) ?? ""
@@ -186,8 +193,11 @@ final class CertExportActions {
 
         if appId.isEmpty { return (false, [:], "缺少申请编号 application_id") }
 
-        let manualKey = (req["key_path"] as? String) ?? ""
-        let effectiveKeyPath = resolveArchivedKey(outDir: s.outDir, appId: appId, certId: certId, manualPath: manualKey)
+        let manualKey = ((req["key_path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let srvAuth = KeyVaultStore.serverAuthority(s.serverUrl)
+        let effectiveKeyPath = !manualKey.isEmpty ? manualKey
+            : (keyVaultStore?.resolveKey(serverAuth: srvAuth, accountLogin: accountLogin, applicationId: appId, certificateId: certId, pubkeyFp: "")?.0
+                ?? resolveArchivedKey(outDir: s.outDir, appId: appId, certId: certId, manualPath: ""))
 
         let tmpDir = URL(fileURLWithPath: s.outDir).appendingPathComponent("export_pem_\(Int(Date().timeIntervalSince1970 * 1000))", isDirectory: true)
         try? FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
@@ -251,3 +261,4 @@ final class CertExportActions {
         }
     }
 }
+

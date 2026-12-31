@@ -17,3 +17,4 @@ mkdir -p "$DST_UI"
 cp -rf "$SRC_UI/." "$DST_UI/"
 echo "[OK] 已同步 ui_shared/ -> Resources/ui/"
 ls -1 "$DST_UI"
+

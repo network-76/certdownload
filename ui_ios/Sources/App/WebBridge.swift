@@ -12,6 +12,7 @@ protocol HostUiDelegate: AnyObject {
 final class WebBridge {
 
     let settingsStore: AppSettingsStore
+    let keyVaultStore: KeyVaultStore
     let httpManager: HttpClientManager
     let nativeClient: NativeCisClient
     let exportActions: CertExportActions
@@ -34,20 +35,28 @@ final class WebBridge {
         uiDelegate: HostUiDelegate
     ) {
         self.settingsStore = settingsStore
+        self.keyVaultStore = KeyVaultStore(settingsStore: settingsStore)
         self.httpManager = httpManager
         self.nativeClient = nativeClient
-        self.exportActions = CertExportActions(settingsStore: settingsStore, nativeClient: nativeClient, exportHelper: exportHelper)
+        self.exportActions = CertExportActions(settingsStore: settingsStore, nativeClient: nativeClient, exportHelper: exportHelper, keyVaultStore: self.keyVaultStore)
         self.uiDelegate = uiDelegate
 
         let backend = nativeClient.backendName()
         settingsStore.appendLog(level: "OK", title: "app.init", detail: "iOS 证书助手已启动（密码后端 \(backend)）")
     }
 
-    func destroy() {
+    func clearSessionState() {
         stateLock.lock()
         bearerToken = ""
         loginName = ""
+        pickedKeyPaths.removeAll()
+        pickedCaPaths.removeAll()
+        pickedExportDirs.removeAll()
         stateLock.unlock()
+    }
+
+    func destroy() {
+        clearSessionState()
     }
 
     func currentToken() -> String {
@@ -58,6 +67,9 @@ final class WebBridge {
 
     func setSession(token: String, user: String) {
         stateLock.lock()
+        if !loginName.isEmpty && loginName.caseInsensitiveCompare(user) != .orderedSame {
+            pickedKeyPaths.removeAll()
+        }
         bearerToken = token
         loginName = user
         stateLock.unlock()
@@ -163,7 +175,7 @@ final class WebBridge {
             settingsStore.clearLogs()
             return makeReply(reqId: reqId, ok: true, code: 0, httpStatus: 0, data: [:], errMsg: "")
         case "auth.logout":
-            setSession(token: "", user: "")
+            clearSessionState()
             settingsStore.appendLog(level: "OK", title: "auth.logout", detail: "已退出登录并清除会话令牌")
             return makeReply(reqId: reqId, ok: true, code: 0, httpStatus: 0, data: [:], errMsg: "")
         case "ca.download", "ca.import_file":
@@ -197,11 +209,15 @@ final class WebBridge {
             "insecure": s.insecureSkipVerify,
             "ca_trusted": trusted,
             "ca_fp": s.caFpSha256,
+            "ca_download_url": s.caDownloadUrl,
             "auto_login": s.autoLogin,
             "saved_login_name": s.savedLoginName,
             "has_saved_password": settingsStore.hasProtectedPassword(),
             "logged_in": !currentToken().isEmpty,
-            "login_name": curUser.isEmpty ? s.savedLoginName : curUser
+            "login_name": curUser.isEmpty ? s.savedLoginName : curUser,
+            "client_device_id": s.clientDeviceId,
+            "client_device_name": s.clientDeviceName,
+            "client_platform": "IOS"
         ], errMsg: "")
     }
 
@@ -221,19 +237,14 @@ final class WebBridge {
                 return makeReply(reqId: reqId, ok: false, code: -2, httpStatus: 0, data: [:], errMsg: "服务器 IP / 域名格式无效")
             }
         }
-        let validPort = (1...65535).contains(port) ? port : 9111
+        let validPort = (1...65535).contains(port) ? port : 443
         let fullUrl = host.isEmpty ? "" : "https://\(host):\(validPort)"
         let insecure = (req["insecure"] as? Bool) ?? cur.insecureSkipVerify
-        let hostChanged = (!cur.serverHost.isEmpty && cur.serverHost.caseInsensitiveCompare(host) != .orderedSame) || cur.serverPort != validPort
 
         let hasAuto = req.keys.contains("auto_login")
         var autoLogin = hasAuto ? ((req["auto_login"] as? Bool) ?? cur.autoLogin) : cur.autoLogin
         var savedUser = cur.savedLoginName
-        if hostChanged {
-            autoLogin = false
-            savedUser = ""
-            settingsStore.clearProtectedPassword()
-        }
+        // 修改服务器 IP/端口时保留已保存密码，仅在用户主动关闭“保存”时清除
         if hasAuto {
             if !autoLogin {
                 savedUser = ""
@@ -243,6 +254,21 @@ final class WebBridge {
             }
         }
 
+        let devName: String
+        if req.keys.contains("client_device_name") {
+            let norm = KeyVaultStore.normalizeDeviceName(req["client_device_name"] as? String)
+            devName = norm.isEmpty ? KeyVaultStore.defaultDeviceName() : norm
+        } else {
+            devName = cur.clientDeviceName
+        }
+
+        let caDownloadUrl: String
+        if req.keys.contains("ca_download_url") {
+            caDownloadUrl = ((req["ca_download_url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            caDownloadUrl = cur.caDownloadUrl
+        }
+
         settingsStore.save(AppSettings(
             serverHost: host,
             serverPort: validPort,
@@ -250,12 +276,17 @@ final class WebBridge {
             outDir: cur.outDir,
             insecureSkipVerify: insecure,
             caFpSha256: cur.caFpSha256,
+            caDownloadUrl: caDownloadUrl,
             autoLogin: autoLogin,
-            savedLoginName: savedUser
+            savedLoginName: savedUser,
+            clientDeviceId: cur.clientDeviceId,
+            clientDeviceName: devName
         ))
         settingsStore.appendLog(level: "OK", title: "settings.save", detail: "已保存配置 \(fullUrl.isEmpty ? "(空)" : fullUrl)")
         return makeReply(reqId: reqId, ok: true, code: 0, httpStatus: 0, data: [
             "server_url": fullUrl,
+            "ca_download_url": caDownloadUrl,
+            "client_device_name": devName,
             "has_saved_password": settingsStore.hasProtectedPassword()
         ], errMsg: "")
     }
@@ -263,7 +294,8 @@ final class WebBridge {
     private func handleCaInspect(reqId: String, action: String, req: [String: Any]) -> String {
         let result: Result<CaCertInfo, Error>
         if action == "ca.download" {
-            result = httpManager.downloadAndInspectCa(serverUrl: settingsStore.load().serverUrl)
+            let s = settingsStore.load()
+            result = httpManager.downloadAndInspectCa(serverUrl: s.serverUrl, customUrl: s.caDownloadUrl, bearerToken: currentToken())
         } else {
             let picked = ((req["path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if picked.isEmpty || !isPickedCa(picked) {
@@ -397,3 +429,4 @@ final class WebBridge {
         return s
     }
 }
+

@@ -24,7 +24,19 @@ extension WebBridge {
             let st = stRaw.isEmpty ? "ACTIVE" : stRaw
             let net = (req["network_code"] as? String) ?? ""
             let lim = max(1, (req["limit"] as? Int) ?? 20)
-            return forwardRaw(reqId: reqId, raw: nativeClient.listCerts(baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify, token: token, state: st, networkCode: net, limit: lim))
+            let raw = nativeClient.listCerts(baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify, token: token, state: st, networkCode: net, limit: lim)
+            let ok = (raw["ok"] as? Bool) == true
+            var data = (raw["data"] as? [String: Any]) ?? [:]
+            if ok {
+                data = keyVaultStore.enrichCertsResponse(data, serverAuth: cfgAuthority, accountLogin: currentLoginName(), localDeviceId: s.clientDeviceId)
+            }
+            return makeReply(
+                reqId: reqId, ok: ok,
+                code: (raw["code"] as? Int) ?? (ok ? 0 : -1),
+                httpStatus: (raw["http_status"] as? Int) ?? 0,
+                data: data,
+                errMsg: (raw["error"] as? String) ?? ""
+            )
         case "certs.download_bundle":
             return handleDownloadBundle(reqId: reqId, req: req, s: s, allowHost: allowHost, token: token)
         case "certs.export_p12":
@@ -64,9 +76,10 @@ extension WebBridge {
             }
             dirURL = u
         }
+        let acc = currentLoginName()
         let res = isP12
-            ? exportActions.handleExportP12(req: req, settings: s, allowHost: allowHost, bearerToken: token, authorizedExportDir: dirURL)
-            : exportActions.handleExportPem(req: req, settings: s, allowHost: allowHost, bearerToken: token, authorizedExportDir: dirURL)
+            ? exportActions.handleExportP12(req: req, settings: s, allowHost: allowHost, bearerToken: token, authorizedExportDir: dirURL, accountLogin: acc)
+            : exportActions.handleExportPem(req: req, settings: s, allowHost: allowHost, bearerToken: token, authorizedExportDir: dirURL, accountLogin: acc)
         return makeReply(reqId: reqId, ok: res.0, code: res.0 ? 0 : -3, httpStatus: 0, data: res.1, errMsg: res.2)
     }
 
@@ -85,12 +98,16 @@ extension WebBridge {
         let alg = (req["algorithm_suite"] as? String) ?? ""
         let days = max(1, (req["validity_days"] as? Int) ?? 365)
         let isWapi1 = isWapi1TemplateCode("\(alg) \(tpl)")
-        try? FileManager.default.createDirectory(atPath: s.outDir, withIntermediateDirectories: true)
+        let srvAuth = KeyVaultStore.serverAuthority(s.serverUrl)
+        let acc = currentLoginName()
+        let keysDir = keyVaultStore.accountKeysDir(outDir: s.outDir, serverAuth: srvAuth, accountLogin: acc)
+        let stageDir = keyVaultStore.accountCertsDir(outDir: s.outDir, serverAuth: srvAuth, accountLogin: acc, id: reqSn)
 
         let res = nativeClient.enroll(
             baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify, token: token,
             templateCode: tpl, protocolRole: role, certType: ctype, deviceUuid: dev,
-            networkCode: net, validityDays: days, idempotencyKey: reqSn, isWapi1: isWapi1, outDir: s.outDir
+            networkCode: net, validityDays: days, idempotencyKey: reqSn, isWapi1: isWapi1, outDir: stageDir.path,
+            clientDeviceId: s.clientDeviceId, clientDeviceName: s.clientDeviceName, clientPlatform: "IOS"
         )
         guard (res["ok"] as? Bool) == true else {
             let err = (res["error"] as? String) ?? "申领失败"
@@ -101,17 +118,22 @@ extension WebBridge {
         let appId = (d["application_id"] as? String) ?? ""
         let state = (d["state"] as? String) ?? ""
         let fp = (d["pubkey_fp"] as? String) ?? ""
-        let srcKeyURL = URL(fileURLWithPath: s.outDir).appendingPathComponent("client_key.der")
-        let keyPath = CertExportActions.archivePrivateKey(settingsStore: settingsStore, outDir: s.outDir, idKey: appId, srcKeyURL: srcKeyURL)
-        if !keyPath.isEmpty { settingsStore.recordKeyMapping(id: appId, keyPath: keyPath) }
+        let srcKeyURL = stageDir.appendingPathComponent("client_key.der")
+        let keyPath = keyVaultStore.archiveAndRecord(
+            targetKeysDir: keysDir, srcPlainKeyURL: srcKeyURL,
+            serverAuth: srvAuth, accountLogin: acc,
+            applicationId: appId, certificateId: "", pubkeyFp: fp,
+            suite: isWapi1 ? "WAPI192" : "SM2", source: "ENROLL"
+        )
+        let certDir = keyVaultStore.accountCertsDir(outDir: s.outDir, serverAuth: srvAuth, accountLogin: acc, id: appId)
 
         var downloaded = false
         if state == "ISSUED" && !appId.isEmpty {
-            let dl = exportActions.withMaterializedKey(keyPath: keyPath, workDir: URL(fileURLWithPath: s.outDir)) { plainKey in
+            let dl = exportActions.withMaterializedKey(keyPath: keyPath, workDir: keysDir) { plainKey in
                 nativeClient.downloadBundle(
                     baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify,
                     token: token, applicationId: appId, ticket: "", bundleMode: bmode,
-                    keyPath: plainKey, outDir: s.outDir
+                    keyPath: plainKey, outDir: certDir.path
                 )
             }
             guard (dl["ok"] as? Bool) == true else {
@@ -129,7 +151,7 @@ extension WebBridge {
             "pubkey_fp": fp,
             "bundle_mode": bmode,
             "downloaded": downloaded,
-            "out_dir": s.outDir
+            "out_dir": certDir.path
         ], errMsg: "")
     }
 
@@ -142,14 +164,18 @@ extension WebBridge {
         if !manualKey.isEmpty && !isPickedKey(manualKey) {
             return makeReply(reqId: reqId, ok: false, code: -1, httpStatus: 0, data: [:], errMsg: "请通过系统文件选择器选择本地私钥")
         }
-        let keyPath = exportActions.resolveArchivedKey(outDir: s.outDir, appId: appId, certId: "", manualPath: manualKey)
-        try? FileManager.default.createDirectory(atPath: s.outDir, withIntermediateDirectories: true)
+        let srvAuth = KeyVaultStore.serverAuthority(s.serverUrl)
+        let acc = currentLoginName()
+        let keyPath = !manualKey.isEmpty ? manualKey
+            : (keyVaultStore.resolveKey(serverAuth: srvAuth, accountLogin: acc, applicationId: appId, certificateId: "", pubkeyFp: "")?.0 ?? "")
+        let keysDir = keyVaultStore.accountKeysDir(outDir: s.outDir, serverAuth: srvAuth, accountLogin: acc)
+        let certDir = keyVaultStore.accountCertsDir(outDir: s.outDir, serverAuth: srvAuth, accountLogin: acc, id: appId)
 
-        let res = exportActions.withMaterializedKey(keyPath: keyPath, workDir: URL(fileURLWithPath: s.outDir)) { plainKey in
+        let res = exportActions.withMaterializedKey(keyPath: keyPath, workDir: keysDir) { plainKey in
             nativeClient.downloadBundle(
                 baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify,
                 token: token, applicationId: appId, ticket: ticket, bundleMode: bmode,
-                keyPath: plainKey, outDir: s.outDir
+                keyPath: plainKey, outDir: certDir.path
             )
         }
         guard (res["ok"] as? Bool) == true else {
@@ -157,8 +183,8 @@ extension WebBridge {
             settingsStore.appendLog(level: "ERR", title: "download-bundle", detail: err)
             return makeReply(reqId: reqId, ok: false, code: (res["code"] as? Int) ?? -3, httpStatus: (res["http_status"] as? Int) ?? 0, data: [:], errMsg: err)
         }
-        settingsStore.appendLog(level: "OK", title: "download-bundle", detail: "证书包已落盘至 \(s.outDir)")
-        return makeReply(reqId: reqId, ok: true, code: 0, httpStatus: 200, data: ["out_dir": s.outDir], errMsg: "")
+        settingsStore.appendLog(level: "OK", title: "download-bundle", detail: "证书包已落盘至 \(certDir.path)")
+        return makeReply(reqId: reqId, ok: true, code: 0, httpStatus: 200, data: ["out_dir": certDir.path], errMsg: "")
     }
 
     private func handleFetchAs(reqId: String, req: [String: Any], s: AppSettings, allowHost: String, token: String) -> String {
@@ -166,8 +192,7 @@ extension WebBridge {
         let proto = (req["protocol_family"] as? String) ?? ""
         let asMode = (req["as_mode"] as? String) ?? "DUAL"
         let withCa = (req["include_ca"] as? Bool) ?? false
-        let outDir = URL(fileURLWithPath: s.outDir).appendingPathComponent("as_certs", isDirectory: true).path
-        try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        let outDir = keyVaultStore.accountAsDir(outDir: s.outDir, serverAuth: KeyVaultStore.serverAuthority(s.serverUrl), accountLogin: currentLoginName()).path
 
         let res = nativeClient.fetchAsCerts(
             baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify,
@@ -185,21 +210,30 @@ extension WebBridge {
 
     private func handleRenew(reqId: String, req: [String: Any], s: AppSettings, allowHost: String, token: String) -> String {
         let certId = (req["certificate_id"] as? String) ?? ""
+        let appId = (req["application_id"] as? String) ?? ""
+        let pubFp = (req["pubkey_fingerprint"] as? String) ?? ""
         let wipeOld = (req["wipe_old_sign_key"] as? Bool) ?? false
         let manualKey = ((req["old_key_path"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !manualKey.isEmpty && !isPickedKey(manualKey) {
             return makeReply(reqId: reqId, ok: false, code: -1, httpStatus: 0, data: [:], errMsg: "请通过系统文件选择器选择旧私钥")
         }
-        let keyPath = exportActions.resolveArchivedKey(outDir: s.outDir, appId: "", certId: certId, manualPath: manualKey)
-        if keyPath.isEmpty {
+        let srvAuth = KeyVaultStore.serverAuthority(s.serverUrl)
+        let acc = currentLoginName()
+        let hit: (String, String)? = !manualKey.isEmpty
+            ? (manualKey, "")
+            : keyVaultStore.resolveKey(serverAuth: srvAuth, accountLogin: acc, applicationId: appId, certificateId: certId, pubkeyFp: pubFp)
+        guard let matched = hit, !matched.0.isEmpty else {
             return makeReply(reqId: reqId, ok: false, code: -3, httpStatus: 0, data: [:], errMsg: "未找到该证书对应的本机私钥，无法发起更新/续期")
         }
+        let keysDir = keyVaultStore.accountKeysDir(outDir: s.outDir, serverAuth: srvAuth, accountLogin: acc)
+        let workDir = keyVaultStore.accountCertsDir(outDir: s.outDir, serverAuth: srvAuth, accountLogin: acc, id: certId)
 
-        let res = exportActions.withMaterializedKey(keyPath: keyPath, workDir: URL(fileURLWithPath: s.outDir)) { plainKey in
+        let res = exportActions.withMaterializedKey(keyPath: matched.0, workDir: keysDir) { plainKey in
             if plainKey.isEmpty { return ["ok": false, "error": "解密本机归档私钥失败"] }
             return nativeClient.renewCertificate(
                 baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify,
-                token: token, certificateId: certId, oldKeyPath: plainKey, outDir: s.outDir, wipeOldSignKey: false
+                token: token, certificateId: certId, oldKeyPath: plainKey, outDir: workDir.path, wipeOldSignKey: false,
+                clientDeviceId: s.clientDeviceId, clientDeviceName: s.clientDeviceName, clientPlatform: "IOS"
             )
         }
         guard (res["ok"] as? Bool) == true else {
@@ -208,14 +242,20 @@ extension WebBridge {
             return makeReply(reqId: reqId, ok: false, code: (res["code"] as? Int) ?? -3, httpStatus: (res["http_status"] as? Int) ?? 0, data: [:], errMsg: err)
         }
         let d = (res["data"] as? [String: Any]) ?? [:]
+        let newCertId = (d["new_certificate_id"] as? String) ?? ""
         if (d["action"] as? String) == "REKEY" {
-            if wipeOld { settingsStore.secureDelete(URL(fileURLWithPath: keyPath)) }
-            let newCertId = (d["new_certificate_id"] as? String) ?? ""
-            let renewedURL = URL(fileURLWithPath: s.outDir).appendingPathComponent("renewed_key.der")
-            let archived = CertExportActions.archivePrivateKey(settingsStore: settingsStore, outDir: s.outDir, idKey: newCertId, srcKeyURL: renewedURL)
-            if !archived.isEmpty { settingsStore.recordKeyMapping(id: newCertId, keyPath: archived) }
+            if wipeOld { keyVaultStore.removeAndWipe(keyId: matched.1, keyFilePath: matched.0) }
+            let renewedURL = workDir.appendingPathComponent("renewed_key.der")
+            _ = keyVaultStore.archiveAndRecord(
+                targetKeysDir: keysDir, srcPlainKeyURL: renewedURL,
+                serverAuth: srvAuth, accountLogin: acc,
+                applicationId: appId, certificateId: newCertId, pubkeyFp: "",
+                suite: "SM2", source: "REKEY"
+            )
+        } else if !matched.1.isEmpty {
+            keyVaultStore.appendCertId(keyId: matched.1, newCertificateId: newCertId)
         }
-        settingsStore.appendLog(level: "OK", title: "renew", detail: "action=\(d["action"] ?? "") new=\(d["new_certificate_id"] ?? "")")
+        settingsStore.appendLog(level: "OK", title: "renew", detail: "action=\(d["action"] ?? "") new=\(newCertId)")
         return makeReply(reqId: reqId, ok: true, code: 0, httpStatus: 200, data: d, errMsg: "")
     }
 
@@ -239,8 +279,8 @@ extension WebBridge {
         case .success(let v):
             tok = v
         }
-        let outDir = URL(fileURLWithPath: s.outDir).appendingPathComponent("scan_p10", isDirectory: true).path
-        try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        let tokHash = KeyVaultStore.sha256Hex16(tok)
+        let stageDir = keyVaultStore.voucherCertsDir(outDir: s.outDir, id: tokHash)
 
         var isWapi1 = false
         let meta = nativeClient.getScanMeta(baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify, uploadToken: tok)
@@ -249,22 +289,30 @@ extension WebBridge {
             isWapi1 = isWapi1TemplateCode((inner["algorithm_suite"] as? String) ?? "")
         }
 
-        let res = nativeClient.scanP10Upload(baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify, uploadToken: tok, isWapi1: isWapi1, outDir: outDir)
+        let res = nativeClient.scanP10Upload(baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify, uploadToken: tok, isWapi1: isWapi1, outDir: stageDir.path)
         guard (res["ok"] as? Bool) == true else {
             let err = (res["error"] as? String) ?? "上传 P10 失败"
             settingsStore.appendLog(level: "ERR", title: "scan-p10", detail: err)
             return makeReply(reqId: reqId, ok: false, code: (res["code"] as? Int) ?? -3, httpStatus: (res["http_status"] as? Int) ?? 0, data: [:], errMsg: err)
         }
         let d = (res["data"] as? [String: Any]) ?? [:]
-        settingsStore.appendLog(level: "OK", title: "scan-p10", detail: "已上传精简 P10，短指纹 \(d["pubkey_fp"] ?? "")")
+        let fp = (d["pubkey_fp"] as? String) ?? ""
+        _ = keyVaultStore.archiveAndRecord(
+            targetKeysDir: keyVaultStore.voucherKeysDir(outDir: s.outDir),
+            srcPlainKeyURL: stageDir.appendingPathComponent("scan_p10_key.der"),
+            serverAuth: cfgAuthority, accountLogin: "",
+            applicationId: "scan:\(tokHash)", certificateId: "", pubkeyFp: fp,
+            suite: isWapi1 ? "WAPI192" : "SM2", source: "SCAN_P10"
+        )
+        settingsStore.appendLog(level: "OK", title: "scan-p10", detail: "已上传精简 P10，短指纹 \(fp)")
         return makeReply(reqId: reqId, ok: true, code: 0, httpStatus: 200, data: d, errMsg: "")
     }
 
     private func handlePollScan(reqId: String, req: [String: Any], s: AppSettings, allowHost: String) -> String {
         let tok = (req["upload_token"] as? String) ?? ""
         let ticket = (req["download_ticket"] as? String) ?? ""
-        let outDir = URL(fileURLWithPath: s.outDir).appendingPathComponent("scan_p10", isDirectory: true).path
-        try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        let tokHash = KeyVaultStore.sha256Hex16(tok)
+        let srvAuth = KeyVaultStore.serverAuthority(s.serverUrl)
 
         let res = nativeClient.pollScanResult(baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify, uploadToken: tok, ticket: ticket)
         guard (res["ok"] as? Bool) == true else {
@@ -276,21 +324,29 @@ extension WebBridge {
         let inner = (outer["data"] as? [String: Any]) ?? outer
         let state = (inner["state"] as? String) ?? ""
         let appId = (inner["application_id"] as? String) ?? ""
+        var outDir = keyVaultStore.voucherCertsDir(outDir: s.outDir, id: appId.isEmpty ? tokHash : appId)
         var downloaded = false
         if state == "ISSUED" && !appId.isEmpty {
-            let keyPath = URL(fileURLWithPath: outDir).appendingPathComponent("scan_p10_key.der").path
-            let dl = nativeClient.downloadBundle(
-                baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify,
-                token: "", applicationId: appId, ticket: ticket, bundleMode: "USER_AS",
-                keyPath: keyPath, outDir: outDir
-            )
+            let hit = keyVaultStore.resolveKey(serverAuth: srvAuth, accountLogin: "", applicationId: "scan:\(tokHash)", certificateId: "", pubkeyFp: "")
+                ?? keyVaultStore.resolveKey(serverAuth: srvAuth, accountLogin: "", applicationId: appId, certificateId: "", pubkeyFp: "")
+            if let matched = hit {
+                keyVaultStore.updateApplicationId(keyId: matched.1, newApplicationId: appId)
+            }
+            outDir = keyVaultStore.voucherCertsDir(outDir: s.outDir, id: appId)
+            let dl = exportActions.withMaterializedKey(keyPath: hit?.0 ?? "", workDir: keyVaultStore.voucherKeysDir(outDir: s.outDir)) { plainKey in
+                nativeClient.downloadBundle(
+                    baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify,
+                    token: "", applicationId: appId, ticket: ticket, bundleMode: "USER_AS",
+                    keyPath: plainKey, outDir: outDir.path
+                )
+            }
             if (dl["ok"] as? Bool) == true {
                 downloaded = true
-                settingsStore.appendLog(level: "OK", title: "scan-download", detail: "证书包已下载并验真: \(outDir)")
+                settingsStore.appendLog(level: "OK", title: "scan-download", detail: "证书包已下载并验真: \(outDir.path)")
             }
         }
         return makeReply(reqId: reqId, ok: true, code: 0, httpStatus: 200, data: [
-            "state": state, "application_id": appId, "downloaded": downloaded, "out_dir": outDir
+            "state": state, "application_id": appId, "downloaded": downloaded, "out_dir": outDir.path
         ], errMsg: "")
     }
 
@@ -306,8 +362,8 @@ extension WebBridge {
         let last4 = (req["phone_last4"] as? String) ?? ""
         let useP12 = (req["use_p12"] as? Bool) ?? false
         let p12Pass = (req["p12_passphrase"] as? String) ?? ""
-        let outDir = URL(fileURLWithPath: s.outDir).appendingPathComponent("voucher", isDirectory: true).path
-        try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        let tokHash = KeyVaultStore.sha256Hex16(tok)
+        let stageDir = keyVaultStore.voucherCertsDir(outDir: s.outDir, id: tokHash)
 
         var isWapi1 = false
         let meta = nativeClient.getVoucherMeta(baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify, voucherToken: tok)
@@ -319,7 +375,7 @@ extension WebBridge {
         let res = nativeClient.redeemVoucher(
             baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify,
             voucherToken: tok, verifyCode: code, phoneLast4: last4,
-            useP12: useP12, p12Passphrase: p12Pass, isWapi1: isWapi1, outDir: outDir
+            useP12: useP12, p12Passphrase: p12Pass, isWapi1: isWapi1, outDir: stageDir.path
         )
         guard (res["ok"] as? Bool) == true else {
             let err = (res["error"] as? String) ?? "凭证兑换失败"
@@ -330,14 +386,27 @@ extension WebBridge {
         let appId = (d["application_id"] as? String) ?? ""
         let state = (d["state"] as? String) ?? ""
         let ticket = (d["download_ticket"] as? String) ?? ""
+        let fp = (d["pubkey_fp"] as? String) ?? ""
+        var archivedKey = ""
+        if !useP12 {
+            archivedKey = keyVaultStore.archiveAndRecord(
+                targetKeysDir: keyVaultStore.voucherKeysDir(outDir: s.outDir),
+                srcPlainKeyURL: stageDir.appendingPathComponent("voucher_key.der"),
+                serverAuth: cfgAuthority, accountLogin: "",
+                applicationId: appId, certificateId: "", pubkeyFp: fp,
+                suite: isWapi1 ? "WAPI192" : "SM2", source: "VOUCHER"
+            )
+        }
+        let outDir = keyVaultStore.voucherCertsDir(outDir: s.outDir, id: appId.isEmpty ? tokHash : appId)
         var downloaded = false
         if !useP12 && state == "ISSUED" && !appId.isEmpty {
-            let keyPath = URL(fileURLWithPath: outDir).appendingPathComponent("voucher_key.der").path
-            let dl = nativeClient.downloadBundle(
-                baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify,
-                token: "", applicationId: appId, ticket: ticket, bundleMode: "USER_AS",
-                keyPath: keyPath, outDir: outDir
-            )
+            let dl = exportActions.withMaterializedKey(keyPath: archivedKey, workDir: keyVaultStore.voucherKeysDir(outDir: s.outDir)) { plainKey in
+                nativeClient.downloadBundle(
+                    baseUrl: s.serverUrl, allowHost: allowHost, insecure: s.insecureSkipVerify,
+                    token: "", applicationId: appId, ticket: ticket, bundleMode: "USER_AS",
+                    keyPath: plainKey, outDir: outDir.path
+                )
+            }
             downloaded = (dl["ok"] as? Bool) == true
         }
         settingsStore.appendLog(level: "OK", title: "redeem-voucher", detail: "mode=\(d["delivery_mode"] ?? "") state=\(state)")
@@ -345,9 +414,9 @@ extension WebBridge {
             "application_id": appId,
             "state": state,
             "delivery_mode": (d["delivery_mode"] as? String) ?? "",
-            "pubkey_fp": (d["pubkey_fp"] as? String) ?? "",
+            "pubkey_fp": fp,
             "downloaded": downloaded,
-            "out_dir": outDir
+            "out_dir": outDir.path
         ], errMsg: "")
     }
 

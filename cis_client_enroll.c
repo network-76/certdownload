@@ -7,13 +7,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifdef _WIN32
-#include <direct.h>
-#define cis_cli_mkdir(d) _mkdir(d)
-#else
-#include <sys/stat.h>
-#define cis_cli_mkdir(d) mkdir((d), 0700)
-#endif
 
 /* 构造带目录分隔符的文件路径。 */
 static void join_path(char *out, size_t cap, const char *dir, const char *name)
@@ -91,7 +84,10 @@ static cis_cli_err_t prepare_key_and_p10(
     size_t priv_len = 0U, pub_len = 0U;
     char key_path[512];
     cis_cli_err_t rc;
-    (void)cis_cli_mkdir(out_dir);
+    if (cis_cli_ensure_dir_recursive(out_dir) != 0) {
+        (void)snprintf(cfg->last_error, sizeof(cfg->last_error), "创建本地输出目录失败");
+        return CIS_CLI_ERR_IO;
+    }
     rc = cis_cli_gen_keypair(suite, priv, sizeof(priv), &priv_len, pub, sizeof(pub), &pub_len,
                              cfg->last_error, sizeof(cfg->last_error));
     if (rc != CIS_CLI_OK) return rc;
@@ -103,6 +99,9 @@ static cis_cli_err_t prepare_key_and_p10(
     if (rc == CIS_CLI_OK) {
         join_path(key_path, sizeof(key_path), out_dir, key_filename);
         rc = cis_cli_write_file(key_path, priv, priv_len, 1);
+        if (rc != CIS_CLI_OK) {
+            (void)snprintf(cfg->last_error, sizeof(cfg->last_error), "写入本地私钥文件失败");
+        }
     }
     cis_cli_memzero(priv, sizeof(priv));
     return rc;
@@ -137,20 +136,48 @@ cis_cli_err_t cis_cli_enroll(cis_cli_config_t *cfg, const cis_cli_enroll_req_t *
     json_esc(org_e, sizeof(org_e), req->org ? req->org : "");
     json_esc(net_e, sizeof(net_e), req->network_code ? req->network_code : "");
     {
+        size_t pos = 0U;
+        char extra[512];
+        char did_e[140], dname_e[280], dplat_e[64];
         int bn = snprintf(body, 16384U,
             "{\"template_code\":\"%s\",\"protocol_role\":\"%s\",\"certificate_type\":\"%s\","
             "\"device_uuid\":\"%s\",\"network_code\":\"%s\",\"cn\":\"%s\",\"o\":\"%s\","
-            "\"validity_days\":%u,\"csr_b64\":\"%s\"}",
+            "\"validity_days\":%u,\"csr_b64\":\"%s\"",
             tpl_e, req->protocol_role ? req->protocol_role : "REQ",
             req->certificate_type ? req->certificate_type : "PERSONAL",
             dev_e, net_e, cn_e, org_e,
             req->validity_days > 0U ? req->validity_days : 365U, csr_b64);
         int hn = snprintf(idem_hdr, sizeof(idem_hdr), "Idempotency-Key: %s", req->idempotency_key);
-        if (bn <= 0 || (size_t)bn >= 16384U || hn <= 0 || (size_t)hn >= sizeof(idem_hdr)) {
+        if (bn <= 0 || (size_t)bn >= 16384U - 520U || hn <= 0 || (size_t)hn >= sizeof(idem_hdr)) {
             free(body);
             (void)snprintf(cfg->last_error, sizeof(cfg->last_error), "申领请求体或幂等键过长");
             return CIS_CLI_ERR_SIZE;
         }
+        pos = (size_t)bn;
+        extra[0] = '\0';
+        if (req->client_device_id != NULL && req->client_device_id[0] != '\0') {
+            json_esc(did_e, sizeof(did_e), req->client_device_id);
+            bn = snprintf(extra, sizeof(extra), ",\"client_device_id\":\"%s\"", did_e);
+            if (bn > 0 && (size_t)bn < sizeof(extra) && pos + (size_t)bn < 16383U) {
+                memcpy(body + pos, extra, (size_t)bn); pos += (size_t)bn;
+            }
+        }
+        if (req->client_device_name != NULL && req->client_device_name[0] != '\0') {
+            json_esc(dname_e, sizeof(dname_e), req->client_device_name);
+            bn = snprintf(extra, sizeof(extra), ",\"client_device_name\":\"%s\"", dname_e);
+            if (bn > 0 && (size_t)bn < sizeof(extra) && pos + (size_t)bn < 16383U) {
+                memcpy(body + pos, extra, (size_t)bn); pos += (size_t)bn;
+            }
+        }
+        if (req->client_platform != NULL && req->client_platform[0] != '\0') {
+            json_esc(dplat_e, sizeof(dplat_e), req->client_platform);
+            bn = snprintf(extra, sizeof(extra), ",\"client_platform\":\"%s\"", dplat_e);
+            if (bn > 0 && (size_t)bn < sizeof(extra) && pos + (size_t)bn < 16383U) {
+                memcpy(body + pos, extra, (size_t)bn); pos += (size_t)bn;
+            }
+        }
+        body[pos++] = '}';
+        body[pos] = '\0';
     }
     rc = cis_cli_http_request(cfg, "POST", "/api/v1/auto-enroll/apply", idem_hdr, body, &resp, NULL);
     free(body);
@@ -303,7 +330,10 @@ cis_cli_err_t cis_cli_download_bundle_ex(
         (void)snprintf(cfg->last_error, sizeof(cfg->last_error), "下载证书包参数包含非法字符");
         return CIS_CLI_ERR_ARG;
     }
-    (void)cis_cli_mkdir(out_dir);
+    if (cis_cli_ensure_dir_recursive(out_dir) != 0) {
+        (void)snprintf(cfg->last_error, sizeof(cfg->last_error), "创建证书包输出目录失败");
+        return CIS_CLI_ERR_IO;
+    }
     {
         int pn = (ticket != NULL && ticket[0] != '\0')
             ? snprintf(path, sizeof(path),
@@ -400,7 +430,11 @@ cis_cli_err_t cis_cli_fetch_as_certs_ex(
     }
     rc = cis_cli_http_request(cfg, "GET", path, NULL, NULL, &resp, &rlen);
     if (rc != CIS_CLI_OK) { free(resp); return rc; }
-    (void)cis_cli_mkdir(out_dir);
+    if (cis_cli_ensure_dir_recursive(out_dir) != 0) {
+        free(resp);
+        (void)snprintf(cfg->last_error, sizeof(cfg->last_error), "创建 AS 证书输出目录失败");
+        return CIS_CLI_ERR_IO;
+    }
     join_path(jpath, sizeof(jpath), out_dir, "as_certs.json");
     (void)cis_cli_write_file(jpath, (const uint8_t *)resp, rlen, 0);
     /* 复用解包逻辑提取 AS/CA 证书（不强制要求存在 USER 证书，且不清理 USER 证书）。 */
@@ -564,7 +598,7 @@ cis_cli_err_t cis_cli_redeem_voucher(
             cis_cli_json_str(resp, "p12_b64", p12_b64, 65536U) == 1 &&
             cis_cli_b64_decode(p12_b64, p12_raw, 49152U, &p12_len) && p12_len > 0U) {
             char p12_path[512];
-            (void)cis_cli_mkdir(req->out_dir);
+            (void)cis_cli_ensure_dir_recursive(req->out_dir);
             join_path(p12_path, sizeof(p12_path), req->out_dir, "voucher_cert.p12");
             (void)cis_cli_write_file(p12_path, p12_raw, p12_len, 1);
         }

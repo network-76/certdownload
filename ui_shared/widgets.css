@@ -93,10 +93,9 @@
 .odo-strip span { display: flex; align-items: center; justify-content: center; flex: 0 0 var(--odo-h); height: var(--odo-h); line-height: var(--odo-h); }
 .odo-unit { font-size: 12px; font-weight: 500; color: var(--text-muted); margin-left: 3px; line-height: 1; }
 
-/* 堆叠抽拉卡片（统一高度 + 底边基准缩放，保证每层露边厚度一致） */
+/* 堆叠卡片（统一高度 + 底边基准缩放 + 左右滑动切换） */
 .cert-stack-wrap { position: relative; padding-top: 2px; }
-.stack-hint { font-size: 11px; color: var(--text-muted); text-align: center; margin-bottom: 10px; }
-.cert-stack { position: relative; height: 238px; user-select: none; touch-action: none; }
+.cert-stack { position: relative; height: 238px; user-select: none; touch-action: pan-y; }
 .stack-card {
   position: absolute;
   left: 0;
@@ -114,7 +113,6 @@
 .stack-card[data-depth="0"] { z-index: 3; transform: translateY(0) scale(1); }
 .stack-card[data-depth="1"] { z-index: 2; transform: translateY(14px) scale(0.945); opacity: 0.92; pointer-events: none; border-color: var(--divider-strong); }
 .stack-card[data-depth="2"] { z-index: 1; transform: translateY(28px) scale(0.89); opacity: 0.78; pointer-events: none; border-color: var(--divider-strong); }
-.drag-handle { width: 36px; height: 4px; border-radius: 99px; background: var(--divider-strong); margin: -4px auto 0; flex-shrink: 0; }
 .cert-card-meta { min-width: 0; flex: 1 1 auto; }
 .cert-card-meta .field-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stack-pager { display: flex; align-items: center; justify-content: space-between; padding: 8px 2px 0; }

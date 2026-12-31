@@ -26,3 +26,4 @@
 ## 导出文件查看位置
 
 iOS 沙盒默认启用了 `UIFileSharingEnabled` 与 `LSSupportsOpeningDocumentsInPlace`，导出的 `.p12` / `.cer` 文件可在 iPhone 自带的 **「文件 → 我的 iPhone → CIS 证书助手 → CIS_Certs」** 中直接查看、复制或通过隔空投送/分享发出。
+

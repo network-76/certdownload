@@ -63,22 +63,59 @@ final class HttpClientManager: NSObject {
         return trustedCaFingerprint
     }
 
-    /// 在线引导下载服务器私有根 CA（首次引导允许跳过初始校验，随后必须人工核对 SHA-256 指纹）。
-    func downloadAndInspectCa(serverUrl: String) -> Result<CaCertInfo, Error> {
-        guard let comps = URLComponents(string: serverUrl),
+    /// 判断 URL 是否属于需要登录鉴权的员工 CA 下载链接。
+    private func isEmployeeCaUrl(_ url: String) -> Bool {
+        return url.contains("/api/v1/certificates/") || url.contains("/api/v1/auto-enroll/ca/")
+    }
+
+    /// 提取 https://<host>[:<port>] 来源标识用于同源校验（归一化省略的 :443 默认端口）。
+    private func extractHttpsOrigin(_ url: String) -> String? {
+        guard let comps = URLComponents(string: url),
               comps.scheme?.lowercased() == "https",
-              let host = comps.host, !host.isEmpty else {
-            return .failure(NSError(domain: "CIS", code: -2, userInfo: [NSLocalizedDescriptionKey: "根 CA 下载地址必须为合法的 https:// 地址"]))
+              let host = comps.host, !host.isEmpty else { return nil }
+        let portPart = comps.port.flatMap { $0 == 443 ? nil : ":\($0)" } ?? ""
+        return "https://\(host.lowercased())\(portPart)"
+    }
+
+    /// 在线引导下载服务器私有根 CA（区分公开与员工链接，无兜底；随后必须人工核对 SHA-256 指纹）。
+    func downloadAndInspectCa(serverUrl: String, customUrl: String = "", bearerToken: String = "") -> Result<CaCertInfo, Error> {
+        let trimmedCustom = customUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetUrlStr: String
+        if !trimmedCustom.isEmpty {
+            targetUrlStr = trimmedCustom
+        } else {
+            guard let comps = URLComponents(string: serverUrl),
+                  comps.scheme?.lowercased() == "https",
+                  let host = comps.host, !host.isEmpty else {
+                return .failure(NSError(domain: "CIS", code: -2, userInfo: [NSLocalizedDescriptionKey: "根 CA 下载地址必须为合法的 https:// 地址"]))
+            }
+            let trimmed = serverUrl.hasSuffix("/") ? String(serverUrl.dropLast()) : serverUrl
+            targetUrlStr = "\(trimmed)/ca/https-root.cer"
         }
-        let trimmed = serverUrl.hasSuffix("/") ? String(serverUrl.dropLast()) : serverUrl
-        guard let targetURL = URL(string: "\(trimmed)/ca/https-root.cer") else {
-            return .failure(NSError(domain: "CIS", code: -2, userInfo: [NSLocalizedDescriptionKey: "根 CA URL 格式无效"]))
+
+        guard let targetURL = URL(string: targetUrlStr),
+              targetURL.scheme?.lowercased() == "https",
+              let dstHost = targetURL.host, !dstHost.isEmpty else {
+            return .failure(NSError(domain: "CIS", code: -2, userInfo: [NSLocalizedDescriptionKey: "根 CA URL 格式无效（须为 https://）"]))
+        }
+
+        var headers: [String: String] = [:]
+        if isEmployeeCaUrl(targetUrlStr) {
+            if bearerToken.isEmpty {
+                return .failure(NSError(domain: "CIS", code: -3, userInfo: [NSLocalizedDescriptionKey: "该链接需员工登录后下载，请先在上方登录"]))
+            }
+            guard let srvOrigin = extractHttpsOrigin(serverUrl),
+                  let dstOrigin = extractHttpsOrigin(targetUrlStr),
+                  srvOrigin == dstOrigin else {
+                return .failure(NSError(domain: "CIS", code: -4, userInfo: [NSLocalizedDescriptionKey: "出于安全考虑，仅允许向当前已登录的 CIS 服务器同源地址发送登录凭证"]))
+            }
+            headers["Authorization"] = "Bearer \(bearerToken)"
         }
 
         let resp = performSyncDataRequest(
             url: targetURL,
             method: "GET",
-            headers: [:],
+            headers: headers,
             body: nil,
             insecureSkipVerify: true,
             timeoutSec: 10
@@ -336,3 +373,4 @@ private final class SessionTrustDelegate: NSObject, URLSessionDelegate, URLSessi
         }
     }
 }
+

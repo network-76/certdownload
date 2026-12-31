@@ -10,8 +10,11 @@ struct AppSettings {
     var outDir: String
     var insecureSkipVerify: Bool
     var caFpSha256: String
+    var caDownloadUrl: String = ""
     var autoLogin: Bool
     var savedLoginName: String
+    var clientDeviceId: String = ""
+    var clientDeviceName: String = ""
 }
 
 struct AuditLogItem {
@@ -48,11 +51,21 @@ final class AppSettingsStore {
         defer { lock.unlock() }
         let host = defaults.string(forKey: "server_host") ?? ""
         let rawPort = defaults.integer(forKey: "server_port")
-        let port = (1...65535).contains(rawPort) ? rawPort : 9111
+        let port = (1...65535).contains(rawPort) ? rawPort : 443
         let url = defaults.string(forKey: "server_url") ?? ""
         let savedOut = defaults.string(forKey: "out_dir") ?? ""
         let outDir = savedOut.isEmpty ? defaultOutDir : savedOut
         try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        var devId = defaults.string(forKey: "client_device_id") ?? ""
+        var devName = KeyVaultStore.normalizeDeviceName(defaults.string(forKey: "client_device_name"))
+        if devId.isEmpty {
+            devId = KeyVaultStore.generateUuidV4()
+            defaults.set(devId, forKey: "client_device_id")
+        }
+        if devName.isEmpty {
+            devName = KeyVaultStore.defaultDeviceName()
+            defaults.set(devName, forKey: "client_device_name")
+        }
         return AppSettings(
             serverHost: host,
             serverPort: port,
@@ -60,8 +73,11 @@ final class AppSettingsStore {
             outDir: outDir,
             insecureSkipVerify: defaults.bool(forKey: "insecure"),
             caFpSha256: defaults.string(forKey: "ca_fp_sha256") ?? "",
+            caDownloadUrl: defaults.string(forKey: "ca_download_url") ?? "",
             autoLogin: defaults.bool(forKey: "auto_login"),
-            savedLoginName: defaults.string(forKey: "saved_login_name") ?? ""
+            savedLoginName: defaults.string(forKey: "saved_login_name") ?? "",
+            clientDeviceId: devId,
+            clientDeviceName: devName
         )
     }
 
@@ -74,8 +90,11 @@ final class AppSettingsStore {
         defaults.set(s.outDir, forKey: "out_dir")
         defaults.set(s.insecureSkipVerify, forKey: "insecure")
         defaults.set(s.caFpSha256, forKey: "ca_fp_sha256")
+        defaults.set(s.caDownloadUrl, forKey: "ca_download_url")
         defaults.set(s.autoLogin, forKey: "auto_login")
         defaults.set(s.savedLoginName, forKey: "saved_login_name")
+        defaults.set(s.clientDeviceId, forKey: "client_device_id")
+        defaults.set(s.clientDeviceName, forKey: "client_device_name")
     }
 
     /// 使用 Keychain 保护的 256 位密钥通过 AES-GCM 加密敏感载荷（本地私钥归档）。
@@ -225,3 +244,4 @@ final class AppSettingsStore {
         SecItemDelete(query as CFDictionary)
     }
 }
+

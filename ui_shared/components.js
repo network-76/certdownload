@@ -55,32 +55,19 @@
         global.webkit.messageHandlers.cisBridge.postMessage(req);
         return;
       }
-      resolve({ ok: false, code: -1, http_status: 0, data: {}, error_message: "未运行在受支持的原生宿主环境中" });
+      var noHost = (global.CisI18n && global.CisI18n.getLang() === "en")
+        ? "Not running inside a supported native host"
+        : "未运行在受支持的原生宿主环境中";
+      resolve({ ok: false, code: -1, http_status: 0, data: {}, error_message: noHost });
     });
   }
 
-  /* 将底层错误码/WinHTTP 错误转译为友好的中文操作提示 */
+  /* 将底层错误码/服务端 JSON 错误转译为自然语言提示（委托 errors_map.js） */
   function formatError(res) {
-    if (!res) return "未知错误";
-    var raw = res.error_message || "";
-    if (raw.indexOf("idempotency_key_reused") >= 0) return "申请流水号与历史申请冲突，已自动刷新，请重新提交";
-    if (raw.indexOf("network_required") >= 0) return "当前账号已授权多个网络，请显式选择授权网络编码";
-    if (raw.indexOf("network_unauthorized") >= 0) return "目标网络未授权或已停用，请联系管理员";
-    if (raw.indexOf("not_in_window") >= 0) return "该证书尚未进入提前换证窗口或仍在冷静期内";
-    if (raw.indexOf("AUTO_ENROLL_DISABLED") >= 0) return "服务端未启用自动下载/自动申领服务，请管理员前往控制台开启";
-    if (raw.indexOf("RATE_LIMITED") >= 0 || res.http_status === 429) return "请求过于频繁，请稍后再试";
-    if (raw.indexOf("AUTHENTICATION_REQUIRED") >= 0 || res.http_status === 401) return "登录会话已过期，请重新登录";
-    if (raw.indexOf("GLE=12175") >= 0 || raw.indexOf("GLE=12045") >= 0 || raw.indexOf("GLE=12038") >= 0 ||
-        raw.indexOf("SSLHandshakeException") >= 0 || raw.indexOf("CertPathValidatorException") >= 0 ||
-        raw.indexOf("Trust anchor") >= 0 || raw.indexOf("SSLPeerUnverifiedException") >= 0) {
-      return "HTTPS 证书校验未通过，请前往「设置」安装 HTTPS 私有根 CA 或开启联调测试开关";
+    if (global.CisErrorMap && typeof global.CisErrorMap.formatError === "function") {
+      return global.CisErrorMap.formatError(res);
     }
-    if (raw.indexOf("crypto.wapi.") >= 0) return "CSR 密钥算法与 WAPI1.0 模板不匹配，请重试或检查模板配置";
-    if (raw.indexOf("GLE=12029") >= 0 || raw.indexOf("ConnectException") >= 0 ||
-        raw.indexOf("UnknownHostException") >= 0 || raw.indexOf("SocketTimeoutException") >= 0) {
-      return "无法连接到服务器，请检查 CIS 地址、端口与网络连通性";
-    }
-    return raw || ("操作失败 (code=" + res.code + ")");
+    return (res && res.error_message) || ("操作失败 (code=" + (res ? res.code : -1) + ")");
   }
 
   /* 统一 24x24 线性 SVG 图标库 */
@@ -134,20 +121,21 @@
     return '<span class="odo-wrap"' + (id ? ' id="' + escapeHtml(id) + '"' : "") + ">" + digitsHtml + (unit ? '<span class="odo-unit">' + escapeHtml(unit) + "</span>" : "") + "</span>";
   }
 
-  /* 绑定堆叠卡片抽拉手势：向上拖够阈值展开详情，向下拖够切换下一张 */
-  function mountCardStack(stackEl, onOpenDetail, onCycleNext) {
+  /* 绑定堆叠卡片左右滑动手势：右划切换上一张，左划切换下一张 */
+  function mountCardStack(stackEl, onPrev, onNext) {
     if (!stackEl) return;
     var topCard = stackEl.querySelector('.stack-card[data-depth="0"]');
     var midCard = stackEl.querySelector('.stack-card[data-depth="1"]');
     var backCard = stackEl.querySelector('.stack-card[data-depth="2"]');
     if (!topCard) return;
 
-    var startY = 0, startX = 0, dy = 0, dx = 0, active = false;
-    var threshold = 68;
+    var startY = 0, startX = 0, dy = 0, dx = 0, active = false, isHoriz = false;
+    var threshold = 60;
 
     function resetCards() {
       topCard.classList.remove("is-dragging");
       topCard.style.transform = "";
+      topCard.style.opacity = "";
       if (midCard) midCard.style.transform = "";
       if (backCard) backCard.style.transform = "";
     }
@@ -155,32 +143,47 @@
     topCard.addEventListener("pointerdown", function (e) {
       if (e.target.closest("button")) return;
       active = true;
+      isHoriz = false;
       startY = e.clientY;
       startX = e.clientX;
       dy = 0;
       dx = 0;
       topCard.classList.add("is-dragging");
-      topCard.setPointerCapture(e.pointerId);
+      if (topCard.setPointerCapture) topCard.setPointerCapture(e.pointerId);
     });
 
     topCard.addEventListener("pointermove", function (e) {
       if (!active) return;
       dy = e.clientY - startY;
       dx = e.clientX - startX;
-      var pull = Math.max(-110, Math.min(110, dy));
+      if (!isHoriz) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (Math.abs(dy) > Math.abs(dx)) {
+          /* 纵向滚动页面时不拦截，释放拖拽状态 */
+          active = false;
+          resetCards();
+          return;
+        }
+        isHoriz = true;
+      }
+      var pull = Math.max(-160, Math.min(160, dx));
       var progress = Math.min(1, Math.abs(pull) / threshold);
-      topCard.style.transform = "translate3d(" + (dx * 0.16) + "px," + pull + "px,0) scale(" + (1 + progress * 0.015) + ")";
-      if (midCard) midCard.style.transform = "translateY(" + (14 + progress * 10) + "px) scale(" + (0.945 - progress * 0.015) + ")";
-      if (backCard) backCard.style.transform = "translateY(" + (28 + progress * 14) + "px) scale(" + (0.89 - progress * 0.015) + ")";
+      var rot = (pull / 160) * 6;
+      topCard.style.transform = "translate3d(" + pull + "px," + (dy * 0.12) + "px,0) rotate(" + rot + "deg)";
+      topCard.style.opacity = String(1 - progress * 0.2);
+      if (midCard) midCard.style.transform = "translateY(" + (14 - progress * 10) + "px) scale(" + (0.945 + progress * 0.04) + ")";
+      if (backCard) backCard.style.transform = "translateY(" + (28 - progress * 10) + "px) scale(" + (0.89 + progress * 0.04) + ")";
     });
 
     function finish() {
       if (!active) return;
       active = false;
-      var certId = topCard.getAttribute("data-cert-id");
+      var movedX = dx;
+      var horizontal = isHoriz;
       resetCards();
-      if (dy <= -threshold && onOpenDetail) onOpenDetail(certId);
-      else if (dy >= threshold && onCycleNext) onCycleNext();
+      if (!horizontal) return;
+      if (movedX <= -threshold && onNext) onNext();
+      else if (movedX >= threshold && onPrev) onPrev();
     }
     topCard.addEventListener("pointerup", finish);
     topCard.addEventListener("pointercancel", finish);
@@ -198,7 +201,7 @@
     if (low === "wapi-1.0" || low === "wapi1.0" || low === "wapi_1_0" || low.indexOf("wapi 1.0") >= 0) return "WAPI1.0";
     if (low === "macsec-sm2") return "MACSec";
     if (low === "ipsec-sm2") return "IPSec";
-    if (low === "hufu-general-sm2") return "HUFU通用";
+    if (low === "hufu-general-sm2") return (global.CisI18n ? global.CisI18n.t("tpl.hufuGeneral") : "HUFU通用");
     var clean = raw.replace(/（[^）]*）|\([^)]*\)/g, "").replace(/证书模板/g, "").replace(/\s+/g, "").trim();
     return clean ? clean.toUpperCase() : raw.toUpperCase();
   }

@@ -66,6 +66,9 @@ typedef struct {
     const char *idempotency_key;            /* 必填：防重放幂等键 */
     cis_cli_suite_t suite;                  /* SM2 或 WAPI192 */
     const char *out_dir;                    /* 私钥与证书包落盘目录 */
+    const char *client_device_id;           /* 可选：客户端安装实例 ID（仅溯源展示） */
+    const char *client_device_name;         /* 可选：客户端可读设备名（仅溯源展示） */
+    const char *client_platform;            /* 可选：WINDOWS/ANDROID/IOS/WEB/CLI */
 } cis_cli_enroll_req_t;
 
 /* 申领结果 */
@@ -113,6 +116,9 @@ typedef struct {
     const char *old_cert_path;              /* 可选：旧证书 DER 文件路径（用于算法识别） */
     const char *out_dir;                    /* 临时槽位与新私钥落盘目录 */
     int wipe_old_sign_key;                  /* 1=ack 成功后安全覆写并删除旧签名私钥 */
+    const char *client_device_id;           /* 可选：客户端安装实例 ID（仅溯源展示） */
+    const char *client_device_name;         /* 可选：客户端可读设备名（仅溯源展示） */
+    const char *client_platform;            /* 可选：WINDOWS/ANDROID/IOS/WEB/CLI */
 } cis_cli_renew_req_t;
 
 /* 换证/续期结果 */

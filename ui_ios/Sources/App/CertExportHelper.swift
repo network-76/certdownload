@@ -55,7 +55,7 @@ final class CertExportHelper {
                 return ExportWriteResult(ok: false, locationDesc: "", writtenFiles: written, error: "写入文件失败 \(targetName)：\(error.localizedDescription)")
             }
         }
-        let desc = targetDirURL == nil ? "我的 iPhone/CIS 证书助手/CIS_Certs/" : "\(dstDir.lastPathComponent)/"
+        let desc = targetDirURL == nil ? "我的 iPhone/证书助手/CIS_Certs/" : "\(dstDir.lastPathComponent)/"
         return ExportWriteResult(ok: true, locationDesc: desc, writtenFiles: written)
     }
 }
@@ -65,3 +65,4 @@ func isWapi1TemplateCode(_ tplOrAlg: String) -> Bool {
     return low.contains("wapi-1") || low.contains("wapi_1") || low.contains("wapi1") ||
         low.contains("ecdsa_custom") || low.contains("ecdsa192")
 }
+
