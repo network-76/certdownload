@@ -54,8 +54,13 @@ final class AppSettingsStore {
         let port = (1...65535).contains(rawPort) ? rawPort : 443
         let url = defaults.string(forKey: "server_url") ?? ""
         let savedOut = defaults.string(forKey: "out_dir") ?? ""
-        let outDir = savedOut.isEmpty ? defaultOutDir : savedOut
-        try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        var outDir = savedOut.isEmpty ? defaultOutDir : savedOut
+        if (try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)) == nil {
+            // iOS 重装或更新后沙盒容器 UUID 可能变化，回退到当前容器默认目录。
+            outDir = defaultOutDir
+            defaults.set(outDir, forKey: "out_dir")
+            try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+        }
         var devId = defaults.string(forKey: "client_device_id") ?? ""
         var devName = KeyVaultStore.normalizeDeviceName(defaults.string(forKey: "client_device_name"))
         if devId.isEmpty {

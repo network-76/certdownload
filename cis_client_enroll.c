@@ -4,6 +4,7 @@
  */
 #include "cis_cert_client.h"
 #include "cis_client_asn1_wapi.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -85,7 +86,9 @@ static cis_cli_err_t prepare_key_and_p10(
     char key_path[512];
     cis_cli_err_t rc;
     if (cis_cli_ensure_dir_recursive(out_dir) != 0) {
-        (void)snprintf(cfg->last_error, sizeof(cfg->last_error), "创建本地输出目录失败");
+        int saved_errno = errno;
+        (void)snprintf(cfg->last_error, sizeof(cfg->last_error),
+                       "创建本地输出目录失败 (errno=%d)", saved_errno);
         return CIS_CLI_ERR_IO;
     }
     rc = cis_cli_gen_keypair(suite, priv, sizeof(priv), &priv_len, pub, sizeof(pub), &pub_len,

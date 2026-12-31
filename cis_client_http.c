@@ -558,20 +558,39 @@ int cis_cli_ensure_dir_recursive(const char *path)
     return (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0) ? 0 : -1;
 #else
     char buf[1024];
-    size_t len, i;
+    size_t len, i, base_end = 0U;
     struct stat st;
     int n = snprintf(buf, sizeof(buf), "%s", path);
     if (n <= 0 || (size_t)n >= sizeof(buf)) return -1;
     len = (size_t)n;
     while (len > 1U && buf[len - 1U] == '/') buf[--len] = '\0';
-    for (i = 1U; i < len; ++i) {
+    /* 若目标目录已存在则直接返回，避免 iOS 沙盒下对 /var 等父目录调用 mkdir 触发 EPERM/EACCES。 */
+    if (stat(buf, &st) == 0) return S_ISDIR(st.st_mode) ? 0 : -1;
+    /* 从右向左定位首个已存在的祖先目录，仅在其下逐级 mkdir。 */
+    for (i = len; i > 1U; --i) {
+        if (buf[i - 1U] == '/') {
+            buf[i - 1U] = '\0';
+            if (stat(buf, &st) == 0) {
+                if (!S_ISDIR(st.st_mode)) return -1;
+                buf[i - 1U] = '/';
+                base_end = i;
+                break;
+            }
+            buf[i - 1U] = '/';
+        }
+    }
+    for (i = (base_end > 0U ? base_end : 1U); i < len; ++i) {
         if (buf[i] == '/') {
             buf[i] = '\0';
-            if (mkdir(buf, 0700) != 0 && errno != EEXIST) return -1;
+            if (mkdir(buf, 0700) != 0 && errno != EEXIST) {
+                if (!(stat(buf, &st) == 0 && S_ISDIR(st.st_mode))) return -1;
+            }
             buf[i] = '/';
         }
     }
-    if (mkdir(buf, 0700) != 0 && errno != EEXIST) return -1;
+    if (mkdir(buf, 0700) != 0 && errno != EEXIST) {
+        if (!(stat(buf, &st) == 0 && S_ISDIR(st.st_mode))) return -1;
+    }
     return (stat(buf, &st) == 0 && S_ISDIR(st.st_mode)) ? 0 : -1;
 #endif
 }
